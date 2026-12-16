@@ -1,4 +1,4 @@
-const VERSION='V3.0-leads';
+const VERSION='V4.9-leads';
 const SERVICES=['AI Sales Agent','GEO / SEO','AI Business Website','AI Automation','Not sure','Privacy request'];
 const BUDGETS=['Not sure','Under $500','$500–$1,999','$2,000–$4,999','$5,000+'];
 const SQL=`INSERT INTO leads (company_name,website,email,country,service,budget,message,source,lead_score,status,marketing_consent)
@@ -30,7 +30,11 @@ export async function onRequestPost({env,request}){
  try{
   const check=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:env.TURNSTILE_SECRET_KEY,response:token,remoteip:request.headers.get('CF-Connecting-IP')||undefined}),signal:AbortSignal.timeout(10000)});
   const verified=await check.json();if(!check.ok||!verified.success||verified.hostname!==origin.hostname||verified.action!=='lead_submit')return json({error:'Verification failed. Please verify again.'},403);
-  const result=await env.DB.prepare(SQL).bind(company,website,email,country,service,budget,note+assessment,service==='Privacy request'?'privacy_request':'geo_audit',score,service==='Privacy request'?'privacy_request':'new',email).run();
+  let source=service==='Privacy request'?'privacy_request':'geo_audit';
+  if(service!=='Privacy request'&&typeof body.socialPost==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.socialPost)){
+    try{const p=await env.DB.prepare('SELECT id,platform FROM social_posts WHERE id=? AND text IS NOT NULL').bind(body.socialPost).first();if(p&&['linkedin','facebook','x'].includes(p.platform))source='social:'+p.platform+':'+p.id;}catch{console.error('social_attribution_unavailable');}
+  }
+  const result=await env.DB.prepare(SQL).bind(company,website,email,country,service,budget,note+assessment,source,score,service==='Privacy request'?'privacy_request':'new',email).run();
   if(!result.success)throw new Error('write failed');
   if(result.meta.changes!==1)return json({error:'Submission limit reached. Please try again later.'},429);
   return json({ok:true,message:'Your request has been saved. Thank you.'},201);
